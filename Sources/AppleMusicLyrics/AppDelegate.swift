@@ -34,6 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.onCheckForUpdates = { [weak self] in
             self?.checkForUpdates(manual: true)
         }
+        menuBar.onFloatingLyricsStyleChanged = { [weak self] in
+            self?.floating.reloadLyricsStyle()
+        }
         menuBar.onToggleFloating = { [weak self] in
             self?.floating.toggle()
         }

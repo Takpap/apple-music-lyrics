@@ -239,6 +239,10 @@ final class FloatingLyricsController: NSObject, NSWindowDelegate {
         isVisible ? hide() : show()
     }
 
+    func reloadLyricsStyle() {
+        canvas.reloadLyricsStyle()
+    }
+
     func setVisible(_ visible: Bool) {
         visible ? show() : hide()
     }
@@ -860,7 +864,11 @@ private final class LyricsCanvasView: NSView {
         )
     }
 
-    private var typographyScale: CGFloat {
+    private var fontScale = CGFloat(AppPreferences.floatingLyricsFontPercentage) / 100
+    private var activeLyricsColor = AppPreferences.floatingLyricsActiveColor
+    private var inactiveLyricsColor = AppPreferences.floatingLyricsInactiveColor
+
+    private var windowTypographyScale: CGFloat {
         let widthScale = layoutSize.width / 460
         let heightScale = layoutSize.height / 315
         var scale = min(widthScale, heightScale)
@@ -870,6 +878,10 @@ private final class LyricsCanvasView: NSView {
             scale = min(widthScale * 1.12, scale * tallWindowBoost)
         }
         return min(2.2, max(0.85, scale))
+    }
+
+    private var typographyScale: CGFloat {
+        windowTypographyScale * fontScale
     }
 
     private var horizontalInset: CGFloat {
@@ -997,6 +1009,13 @@ private final class LyricsCanvasView: NSView {
         guard displayMode != mode else { return }
         displayMode = mode
         updateLayerPresentation(animateLineChange: false)
+    }
+
+    func reloadLyricsStyle() {
+        fontScale = CGFloat(AppPreferences.floatingLyricsFontPercentage) / 100
+        activeLyricsColor = AppPreferences.floatingLyricsActiveColor
+        inactiveLyricsColor = AppPreferences.floatingLyricsInactiveColor
+        invalidateGeometry()
     }
 
     func setSupplementaryLyrics(showTranslation: Bool, showTransliteration: Bool) {
@@ -1212,6 +1231,9 @@ private final class LyricsCanvasView: NSView {
                 line: line,
                 fallbackEnd: fallbackEnd,
                 font: activeFont,
+                inactiveColor: inactiveLyricsColor ?? AppPreferences.defaultFloatingLyricsInactiveColor,
+                activeColor: activeLyricsColor ?? AppPreferences.defaultFloatingLyricsActiveColor,
+                supplementaryColor: inactiveLyricsColor ?? NSColor.secondaryLabelColor.withAlphaComponent(0.66),
                 supplementaryText: supplementaryText(for: line),
                 width: width,
                 contentsScale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2,
@@ -1246,7 +1268,7 @@ private final class LyricsCanvasView: NSView {
             string: text,
             attributes: [
                 .font: NSFont.systemFont(
-                    ofSize: min(22, 14 * typographyScale),
+                    ofSize: min(22, 14 * windowTypographyScale),
                     weight: .medium
                 ),
                 .foregroundColor: NSColor.secondaryLabelColor.withAlphaComponent(0.72),
@@ -1277,19 +1299,19 @@ private final class LyricsCanvasView: NSView {
             string: text,
             attributes: [
                 .font: NSFont.systemFont(
-                    ofSize: min(24, 14 * typographyScale),
+                    ofSize: min(24, 14 * windowTypographyScale) * fontScale,
                     weight: .regular
                 ),
-                .foregroundColor: NSColor.labelColor.withAlphaComponent(0.72),
+                .foregroundColor: inactiveLyricsColor ?? NSColor.labelColor.withAlphaComponent(0.72),
                 .paragraphStyle: paragraph
             ]
         )
         attributed.draw(
             with: NSRect(
                 x: contentOriginX,
-                y: 20 * min(1.6, typographyScale),
+                y: 20 * min(1.6, windowTypographyScale),
                 width: contentWidth,
-                height: max(0, bounds.height - 40 * min(1.6, typographyScale))
+                height: max(0, bounds.height - 40 * min(1.6, windowTypographyScale))
             ),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
@@ -2111,6 +2133,9 @@ private final class KaraokeLineLayer: NoImplicitAnimationLayer {
         line: LyricLine,
         fallbackEnd: TimeInterval,
         font: NSFont,
+        inactiveColor: NSColor,
+        activeColor: NSColor,
+        supplementaryColor: NSColor,
         supplementaryText: String?,
         width: CGFloat,
         contentsScale: CGFloat,
@@ -2120,14 +2145,14 @@ private final class KaraokeLineLayer: NoImplicitAnimationLayer {
         upcomingLayer = KaraokeTextLayer(
             text: text,
             font: font,
-            color: NSColor.labelColor.withAlphaComponent(0.30),
+            color: inactiveColor,
             width: width,
             scale: contentsScale
         )
         highlightedLayer = KaraokeTextLayer(
             text: text,
             font: font,
-            color: NSColor.labelColor.withAlphaComponent(0.98),
+            color: activeColor,
             width: width,
             scale: contentsScale
         )
@@ -2135,7 +2160,7 @@ private final class KaraokeLineLayer: NoImplicitAnimationLayer {
             supplementaryLayer = KaraokeTextLayer(
                 text: supplementaryText,
                 font: NSFont.systemFont(ofSize: max(11, font.pointSize * 0.67), weight: .regular),
-                color: NSColor.secondaryLabelColor.withAlphaComponent(0.66),
+                color: supplementaryColor,
                 width: width,
                 scale: contentsScale
             )
