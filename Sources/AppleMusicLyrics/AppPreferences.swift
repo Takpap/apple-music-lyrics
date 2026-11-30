@@ -7,8 +7,8 @@ enum FloatingLyricsMode: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .immersive: return "Immersive"
-        case .desktop: return "Desktop"
+        case .immersive: return L("沉浸模式", "Immersive")
+        case .desktop: return L("桌面模式", "Desktop")
         }
     }
 }
@@ -19,8 +19,8 @@ enum FloatingLyricsSpaceBehavior: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .currentDesktop: return "Current Desktop"
-        case .allSpaces: return "All Desktops"
+        case .currentDesktop: return L("当前桌面", "Current Desktop")
+        case .allSpaces: return L("所有桌面", "All Desktops")
         }
     }
 }
@@ -30,7 +30,13 @@ enum FloatingLyricsBlurStrength: String, CaseIterable {
     case regular
     case strong
 
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .subtle: return L("轻柔", "Subtle")
+        case .regular: return L("标准", "Regular")
+        case .strong: return L("浓郁", "Strong")
+        }
+    }
 
     var material: NSVisualEffectView.Material {
         switch self {
@@ -49,10 +55,12 @@ enum AppPreferences {
         static let mode = "floatingLyrics.mode"
         static let opacity = "floatingLyrics.opacity"
         static let blurStrength = "floatingLyrics.blurStrength"
+        static let ambientBackdrop = "floatingLyrics.ambientBackdrop"
         static let spaceBehavior = "floatingLyrics.spaceBehavior"
         static let showOverFullScreen = "floatingLyrics.showOverFullScreen"
         static let showTranslation = "floatingLyrics.showTranslation"
         static let showTransliteration = "floatingLyrics.showTransliteration"
+        static let simulateWordTiming = "floatingLyrics.simulateWordTiming"
         static let framesByDisplay = "floatingLyrics.framesByDisplay"
         static let lastDisplay = "floatingLyrics.lastDisplay"
         static let immersiveHeight = "floatingLyrics.immersiveHeight"
@@ -65,6 +73,12 @@ enum AppPreferences {
         static let exportIncludeTransliteration = "export.includeTransliteration"
         static let lastUpdateCheck = "updates.lastCheck"
         static let lastNotifiedVersion = "updates.lastNotifiedVersion"
+        static let appLanguage = "app.language"
+    }
+
+    static var appLanguage: AppLanguage {
+        get { enumValue(Key.appLanguage, default: .system) }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Key.appLanguage) }
     }
 
     static let defaultMenuBarLyricsActiveColor = NSColor.labelColor.withAlphaComponent(0.96)
@@ -103,6 +117,11 @@ enum AppPreferences {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Key.blurStrength) }
     }
 
+    static var floatingLyricsAmbientBackdrop: Bool {
+        get { defaultedBool(Key.ambientBackdrop, default: true) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.ambientBackdrop) }
+    }
+
     static var floatingLyricsSpaceBehavior: FloatingLyricsSpaceBehavior {
         get { enumValue(Key.spaceBehavior, default: .allSpaces) }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Key.spaceBehavior) }
@@ -121,6 +140,11 @@ enum AppPreferences {
     static var floatingLyricsShowTransliteration: Bool {
         get { defaultedBool(Key.showTransliteration, default: true) }
         set { UserDefaults.standard.set(newValue, forKey: Key.showTransliteration) }
+    }
+
+    static var floatingLyricsSimulateWordTiming: Bool {
+        get { defaultedBool(Key.simulateWordTiming, default: false) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.simulateWordTiming) }
     }
 
     static var exportIncludeTranslation: Bool {

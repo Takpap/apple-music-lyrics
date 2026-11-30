@@ -14,10 +14,10 @@ enum LyricsExportFormat: Int, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .lrc: return "LRC（逐行）"
-        case .enhancedLRC: return "LRC（逐字）"
-        case .srt: return "SRT 字幕"
-        case .plainText: return "纯文本"
+        case .lrc: return L("LRC（逐行）", "LRC (Line-timed)")
+        case .enhancedLRC: return L("LRC（逐字）", "Enhanced LRC (Word-timed)")
+        case .srt: return L("SRT 字幕", "SRT Subtitles")
+        case .plainText: return L("纯文本", "Plain Text")
         }
     }
 

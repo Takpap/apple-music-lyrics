@@ -2,8 +2,10 @@ import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let menuBar = MenuBarController()
-    private let floating = FloatingLyricsController()
+    private let uiState = AppUIState()
+    private lazy var menuBar = MenuBarController(state: uiState)
+    private lazy var floating = FloatingLyricsController(state: uiState)
+    private lazy var settingsWindow = SettingsWindowController(state: uiState)
     private let playbackMonitor = PlaybackMonitor()
     private let lyricsService = LyricsService()
     private let playbackController = MusicPlaybackController()
@@ -17,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isLoadingLyrics = false
     private var showsLoadingState = false
     private var lastLyricsAttempt = Date.distantPast
+    private var trackChangedAt = Date.distantPast
     private var forceRefresh = false
     private var lastDisplayedLine: String?
     private var lastTrackKeyForUI: String?
@@ -28,48 +31,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         playbackMonitor.onUpdate = { [weak self] result in
             self?.handlePlaybackUpdate(result)
         }
-        menuBar.onRefreshLyrics = { [weak self] in
+
+        uiState.onRefreshLyrics = { [weak self] in
             self?.forceRefreshLyrics()
         }
-        menuBar.onCheckForUpdates = { [weak self] in
+        uiState.onCheckForUpdates = { [weak self] in
             self?.checkForUpdates(manual: true)
         }
-        menuBar.onFloatingLyricsStyleChanged = { [weak self] in
+        uiState.onFloatingStyleChanged = { [weak self] in
             self?.floating.reloadLyricsStyle()
         }
-        menuBar.onToggleFloating = { [weak self] in
+        uiState.onFloatingAppearanceChanged = { [weak self] in
+            self?.floating.applyAppearancePreferences()
+        }
+        uiState.onFloatingSpaceChanged = { [weak self] in
+            self?.floating.applySpacePreferences()
+        }
+        uiState.onFloatingSupplementaryChanged = { [weak self] in
+            self?.floating.applySupplementaryPreferences()
+        }
+        uiState.onSelectFloatingMode = { [weak self] mode in
+            self?.floating.applyMode(mode, animated: true)
+        }
+        uiState.onMenuBarColorsChanged = { [weak self] in
+            self?.menuBar.reloadColors()
+        }
+        uiState.onToggleFloating = { [weak self] in
             self?.floating.toggle()
         }
-        menuBar.onToggleFloatingLock = { [weak self] in
+        uiState.onToggleFloatingLock = { [weak self] in
             self?.floating.toggleLocked()
         }
-        menuBar.onToggleFloatingClickThrough = { [weak self] in
+        uiState.onToggleFloatingClickThrough = { [weak self] in
             self?.floating.toggleClickThrough()
         }
-        menuBar.onSeek = { [weak self] position in
+        uiState.onSeek = { [weak self] position in
             self?.playbackController.seek(to: position) {
                 self?.playbackMonitor.sampleNow()
             }
         }
-        menuBar.onPreviousTrack = { [weak self] in
+        uiState.onPreviousTrack = { [weak self] in
             self?.playbackController.previousTrack {
                 self?.playbackMonitor.sampleNow()
             }
         }
-        menuBar.onTogglePlayPause = { [weak self] in
+        uiState.onTogglePlayPause = { [weak self] in
             self?.playbackController.togglePlayPause {
                 self?.playbackMonitor.sampleNow()
             }
         }
-        menuBar.onNextTrack = { [weak self] in
+        uiState.onNextTrack = { [weak self] in
             self?.playbackController.nextTrack {
                 self?.playbackMonitor.sampleNow()
             }
         }
-        menuBar.onOpenMusic = { [weak self] in
+        uiState.onOpenMusic = { [weak self] in
             self?.openMusic()
         }
-        menuBar.onQuit = {
+        uiState.onOpenSettings = { [weak self] in
+            self?.settingsWindow.show()
+        }
+        uiState.onOpenAutomationSettings = {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        uiState.onExportLyrics = { [weak self] format in
+            self?.exportLyrics(format: format)
+        }
+        uiState.onCopyLyrics = { [weak self] in
+            self?.copyLyrics()
+        }
+        uiState.onQuit = {
             NSApp.terminate(nil)
         }
 
@@ -87,22 +120,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         floating.onVisibilityChanged = { [weak self] visible in
             AppPreferences.floatingLyricsVisible = visible
-            self?.menuBar.setFloatingVisible(visible)
+            self?.uiState.floatingVisible = visible
         }
         floating.onInteractionChanged = { [weak self] locked, clickThrough in
-            self?.menuBar.setFloatingInteraction(locked: locked, clickThrough: clickThrough)
+            self?.uiState.floatingLocked = locked
+            self?.uiState.floatingClickThrough = clickThrough
         }
 
         let showFloating = AppPreferences.floatingLyricsVisible
         floating.setVisible(showFloating)
-        menuBar.setFloatingVisible(showFloating)
-        menuBar.setFloatingInteraction(
-            locked: AppPreferences.floatingLyricsLocked,
-            clickThrough: AppPreferences.floatingLyricsClickThrough
-        )
+        uiState.floatingVisible = showFloating
+        uiState.floatingLocked = AppPreferences.floatingLyricsLocked
+        uiState.floatingClickThrough = AppPreferences.floatingLyricsClickThrough
 
-        menuBar.apply(status: .idle)
-        floating.apply(status: .idle)
+        apply(.idle)
         playbackMonitor.start()
         checkForUpdates(manual: false)
     }
@@ -123,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard updateTask == nil else { return }
 
-        if manual { menuBar.setCheckingForUpdates(true) }
+        if manual { uiState.isCheckingForUpdates = true }
         updateTask = Task { [weak self, updateService] in
             do {
                 let update = try await updateService.checkForUpdate()
@@ -131,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 AppPreferences.lastUpdateCheck = Date()
                 self.updateTask = nil
-                self.menuBar.setCheckingForUpdates(false)
+                self.uiState.isCheckingForUpdates = false
                 if let update {
                     let version = update.version.description
                     if manual || AppPreferences.lastNotifiedUpdateVersion != version {
@@ -140,19 +171,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 } else if manual {
                     self.presentMessage(
-                        title: "已是最新版本",
-                        message: "当前安装的 Apple Music Lyrics 已是最新版本。"
+                        title: L("已是最新版本", "Up to Date"),
+                        message: L("当前安装的 Apple Music Lyrics 已是最新版本。", "You are running the latest version of Apple Music Lyrics.")
                     )
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 guard let self else { return }
                 self.updateTask = nil
-                self.menuBar.setCheckingForUpdates(false)
+                self.uiState.isCheckingForUpdates = false
                 self.logger.warning("Update check failed: \(error.localizedDescription)")
                 if manual {
                     self.presentMessage(
-                        title: "无法检查更新",
+                        title: L("无法检查更新", "Unable to Check for Updates"),
                         message: error.localizedDescription
                     )
                 }
@@ -164,11 +195,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "发现新版本 \(update.version)"
-        alert.informativeText = "可以从 GitHub 下载新版安装镜像，下载完成后会验证 SHA-256 校验值。"
-        alert.addButton(withTitle: "下载更新")
-        alert.addButton(withTitle: "查看发布页")
-        alert.addButton(withTitle: "稍后")
+        alert.messageText = L("发现新版本 \(update.version)", "New Version \(update.version) Available")
+        alert.informativeText = L(
+            "可以从 GitHub 下载新版安装镜像，下载完成后会验证 SHA-256 校验值。",
+            "You can download the latest disk image from GitHub. SHA-256 integrity will be verified after download."
+        )
+        alert.addButton(withTitle: L("下载更新", "Download Update"))
+        alert.addButton(withTitle: L("查看发布页", "View Release"))
+        alert.addButton(withTitle: L("稍后", "Later"))
 
         switch alert.runModal() {
         case .alertFirstButtonReturn:
@@ -181,26 +215,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func download(_ update: AppUpdate) {
-        menuBar.setCheckingForUpdates(true)
+        uiState.isCheckingForUpdates = true
         updateTask = Task { [weak self, updateService] in
             do {
                 let fileURL = try await updateService.download(update)
                 guard !Task.isCancelled else { return }
                 guard let self else { return }
                 self.updateTask = nil
-                self.menuBar.setCheckingForUpdates(false)
+                self.uiState.isCheckingForUpdates = false
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])
                 self.presentMessage(
-                    title: "更新已下载",
-                    message: "安装镜像已通过完整性校验并保存到“下载”文件夹。"
+                    title: L("更新已下载", "Update Downloaded"),
+                    message: L("安装镜像已通过完整性校验并保存到“下载”文件夹。", "The disk image passed integrity verification and was saved to Downloads.")
                 )
             } catch {
                 guard !Task.isCancelled else { return }
                 guard let self else { return }
                 self.updateTask = nil
-                self.menuBar.setCheckingForUpdates(false)
+                self.uiState.isCheckingForUpdates = false
                 self.logger.warning("Update download failed: \(error.localizedDescription)")
-                self.presentMessage(title: "下载更新失败", message: error.localizedDescription)
+                self.presentMessage(title: L("下载更新失败", "Download Failed"), message: error.localizedDescription)
             }
         }
     }
@@ -210,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: L("好", "OK"))
         alert.runModal()
     }
 
@@ -285,13 +319,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             currentTrackKey = key
             currentLyrics = .empty
             forceRefresh = false
+            trackChangedAt = Date()
             loadLyrics(for: track, showLoading: true)
             apply(.loadingLyrics(track))
             return
         }
 
+        let inGracePeriod = Date().timeIntervalSince(trackChangedAt) < 3.5
+
         if isLoadingLyrics {
-            apply(showsLoadingState ? .loadingLyrics(track) : .noLyrics(track))
+            apply((showsLoadingState || inGracePeriod) ? .loadingLyrics(track) : .noLyrics(track))
             return
         }
 
@@ -305,10 +342,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             // Music may write the lyrics response shortly after the track-change
             // notification. Rescan quietly until the local cache catches up.
-            if Date().timeIntervalSince(lastLyricsAttempt) >= 2 {
-                loadLyrics(for: track, showLoading: false)
+            let retryInterval: TimeInterval = inGracePeriod ? 1.0 : 2.0
+            if Date().timeIntervalSince(lastLyricsAttempt) >= retryInterval {
+                loadLyrics(for: track, showLoading: inGracePeriod)
             }
-            apply(.noLyrics(track))
+            apply(inGracePeriod ? .loadingLyrics(track) : .noLyrics(track))
         }
     }
 
@@ -363,7 +401,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lastTrackKeyForUI = nil
         }
 
+        uiState.apply(status: status)
         menuBar.apply(status: status)
         floating.apply(status: status)
+    }
+
+    // MARK: - Lyrics export
+
+    private func exportLyrics(format: LyricsExportFormat) {
+        guard format.isAvailable(for: currentLyrics) else { return }
+        let track = latestTrack
+        let text = LyricsExporter.export(
+            currentLyrics,
+            track: track,
+            format: format,
+            options: AppPreferences.lyricsExportOptions
+        )
+
+        let panel = NSSavePanel()
+        panel.title = L("导出歌词", "Export Lyrics")
+        panel.nameFieldStringValue = LyricsExporter.suggestedFilename(track: track, format: format)
+        panel.allowedContentTypes = [format.contentType]
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = true
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                DiagnosticLogger.shared.info("Lyrics exported as \(format.fileExtension): \(url.path)")
+            } catch {
+                DiagnosticLogger.shared.warning("Lyrics export failed: \(error.localizedDescription)")
+                let alert = NSAlert(error: error)
+                alert.messageText = L("导出歌词失败", "Failed to Export Lyrics")
+                alert.runModal()
+            }
+        }
+    }
+
+    private func copyLyrics() {
+        guard LyricsExportFormat.plainText.isAvailable(for: currentLyrics) else { return }
+        let text = LyricsExporter.export(
+            currentLyrics,
+            track: latestTrack,
+            format: .plainText,
+            options: AppPreferences.lyricsExportOptions
+        )
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        DiagnosticLogger.shared.info("Lyrics copied to pasteboard")
     }
 }

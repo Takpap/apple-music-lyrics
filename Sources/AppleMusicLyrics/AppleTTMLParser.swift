@@ -33,6 +33,13 @@ enum AppleTTMLParser {
 
         private var depth = 0
         private var bodyDepth: Int?
+        private var translationsDepth: Int?
+        private var transliterationsDepth: Int?
+        private var metaTextDepth: Int?
+        private var metaTextKey: String?
+        private var metaTextBuffer = ""
+        private var headTranslations: [String: String] = [:]
+        private var headTransliterations: [String: String] = [:]
         private var line: LineBuilder?
         private var spans: [SpanBuilder] = []
 
@@ -49,10 +56,26 @@ enum AppleTTMLParser {
                 bodyDepth = depth
                 return
             }
-            guard bodyDepth != nil else { return }
+
+            if bodyDepth == nil {
+                if name == "translations" || name == "translation" {
+                    if translationsDepth == nil { translationsDepth = depth }
+                } else if name == "transliterations" || name == "transliteration" {
+                    if transliterationsDepth == nil { transliterationsDepth = depth }
+                } else if name == "text",
+                          translationsDepth != nil || transliterationsDepth != nil,
+                          let key = attributeDict["for"], !key.isEmpty {
+                    metaTextDepth = depth
+                    metaTextKey = key
+                    metaTextBuffer = ""
+                }
+                return
+            }
 
             if name == "p" {
+                let key = attributeDict["itunes:key"] ?? attributeDict["key"]
                 line = LineBuilder(
+                    key: key,
                     start: time(attributeDict["begin"]),
                     end: time(attributeDict["end"])
                 )
@@ -79,6 +102,29 @@ enum AppleTTMLParser {
         ) {
             let name = localName(elementName, qualifiedName: qName)
 
+            if bodyDepth == nil {
+                if name == "text", metaTextDepth == depth {
+                    let cleaned = normalizedWhitespace(metaTextBuffer)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let key = metaTextKey, !cleaned.isEmpty {
+                        if transliterationsDepth != nil, headTransliterations[key] == nil {
+                            headTransliterations[key] = cleaned
+                        } else if translationsDepth != nil, headTranslations[key] == nil {
+                            headTranslations[key] = cleaned
+                        }
+                    }
+                    metaTextDepth = nil
+                    metaTextKey = nil
+                    metaTextBuffer = ""
+                } else if translationsDepth == depth {
+                    translationsDepth = nil
+                } else if transliterationsDepth == depth {
+                    transliterationsDepth = nil
+                }
+                depth -= 1
+                return
+            }
+
             if name == "span", spans.last?.depth == depth, let span = spans.popLast() {
                 flush(span: span)
             } else if name == "p", let line {
@@ -92,6 +138,12 @@ enum AppleTTMLParser {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if bodyDepth == nil {
+                if metaTextDepth != nil {
+                    metaTextBuffer += string
+                }
+                return
+            }
             guard line != nil else { return }
             if !spans.isEmpty {
                 spans[spans.count - 1].text += string
@@ -145,13 +197,17 @@ enum AppleTTMLParser {
             let text = line.words.map(\.text).joined()
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             let start = line.start ?? line.words[0].start
+            let translation = line.key.flatMap { headTranslations[$0] }
+            let transliteration = line.key.flatMap { headTransliterations[$0] }
             lines.append(
                 LyricLine(
                     time: start,
                     text: text,
                     words: line.words.map {
                         LyricWord(text: $0.text, start: $0.start, end: $0.end)
-                    }
+                    },
+                    translation: translation,
+                    transliteration: transliteration
                 )
             )
         }
@@ -212,6 +268,7 @@ enum AppleTTMLParser {
     }
 
     private struct LineBuilder {
+        let key: String?
         let start: TimeInterval?
         let end: TimeInterval?
         var pendingText = ""
