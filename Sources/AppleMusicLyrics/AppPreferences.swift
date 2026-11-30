@@ -56,6 +56,9 @@ enum AppPreferences {
         static let framesByDisplay = "floatingLyrics.framesByDisplay"
         static let lastDisplay = "floatingLyrics.lastDisplay"
         static let immersiveHeight = "floatingLyrics.immersiveHeight"
+        static let floatingFontScale = "floatingLyrics.fontScale"
+        static let floatingActiveColor = "floatingLyrics.activeColor"
+        static let floatingInactiveColor = "floatingLyrics.inactiveColor"
         static let menuBarActiveColor = "menuBarLyrics.activeColor"
         static let menuBarInactiveColor = "menuBarLyrics.inactiveColor"
         static let exportIncludeTranslation = "export.includeTranslation"
@@ -153,6 +156,42 @@ enum AppPreferences {
             return max(220, UserDefaults.standard.double(forKey: Key.immersiveHeight))
         }
         set { UserDefaults.standard.set(max(220, newValue), forKey: Key.immersiveHeight) }
+    }
+
+    static let floatingLyricsFontPercentages = [75, 90, 100, 115, 130, 150]
+
+    static var floatingLyricsFontPercentage: Int {
+        get {
+            let value = UserDefaults.standard.integer(forKey: Key.floatingFontScale)
+            return floatingLyricsFontPercentages.contains(value) ? value : 100
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Key.floatingFontScale) }
+    }
+
+    static var floatingLyricsActiveColor: NSColor? {
+        get { storedColor(Key.floatingActiveColor) }
+        set { storeFloatingColor(newValue, forKey: Key.floatingActiveColor) }
+    }
+
+    static var floatingLyricsInactiveColor: NSColor? {
+        get { storedColor(Key.floatingInactiveColor) }
+        set { storeFloatingColor(newValue, forKey: Key.floatingInactiveColor) }
+    }
+
+    static let defaultFloatingLyricsActiveColor = NSColor.labelColor.withAlphaComponent(0.98)
+    static let defaultFloatingLyricsInactiveColor = NSColor.labelColor.withAlphaComponent(0.30)
+
+    static func resetFloatingLyricsStyle() {
+        [Key.floatingFontScale, Key.floatingActiveColor, Key.floatingInactiveColor]
+            .forEach(UserDefaults.standard.removeObject(forKey:))
+    }
+
+    private static func storeFloatingColor(_ color: NSColor?, forKey key: String) {
+        if let color {
+            setColor(color, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 
     static var menuBarLyricsActiveColor: NSColor {

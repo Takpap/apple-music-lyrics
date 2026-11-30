@@ -1,14 +1,20 @@
 import AppKit
 import QuartzCore
 
-private enum MenuBarLyricsColorPreference: Int, CaseIterable {
+private enum LyricsColorPreference: Int {
     case active
     case inactive
+    case floatingActive
+    case floatingInactive
+
+    var isFloating: Bool {
+        self == .floatingActive || self == .floatingInactive
+    }
 
     var title: String {
         switch self {
-        case .active: return "高亮歌词颜色…"
-        case .inactive: return "未高亮歌词颜色…"
+        case .active, .floatingActive: return "高亮歌词颜色…"
+        case .inactive, .floatingInactive: return "未高亮歌词颜色…"
         }
     }
 
@@ -16,6 +22,10 @@ private enum MenuBarLyricsColorPreference: Int, CaseIterable {
         switch self {
         case .active: return AppPreferences.menuBarLyricsActiveColor
         case .inactive: return AppPreferences.menuBarLyricsInactiveColor
+        case .floatingActive:
+            return AppPreferences.floatingLyricsActiveColor ?? AppPreferences.defaultFloatingLyricsActiveColor
+        case .floatingInactive:
+            return AppPreferences.floatingLyricsInactiveColor ?? AppPreferences.defaultFloatingLyricsInactiveColor
         }
     }
 
@@ -23,6 +33,8 @@ private enum MenuBarLyricsColorPreference: Int, CaseIterable {
         switch self {
         case .active: AppPreferences.menuBarLyricsActiveColor = color
         case .inactive: AppPreferences.menuBarLyricsInactiveColor = color
+        case .floatingActive: AppPreferences.floatingLyricsActiveColor = color
+        case .floatingInactive: AppPreferences.floatingLyricsInactiveColor = color
         }
     }
 }
@@ -30,6 +42,7 @@ private enum MenuBarLyricsColorPreference: Int, CaseIterable {
 final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
+    private let floatingFontSizeMenu = NSMenu(title: "字号")
     private let karaokeTitleView = KaraokeStatusTitleView()
     private let playerItem = NSMenuItem()
     private let playerView = MenuPlayerView()
@@ -72,10 +85,11 @@ final class MenuBarController: NSObject {
     private var exportableLyrics: LyricsDocument?
     private var exportableTrack: TrackInfo?
     private var floatingVisible = false
-    private var selectedColorPreference: MenuBarLyricsColorPreference?
+    private var selectedColorPreference: LyricsColorPreference?
 
     var onRefreshLyrics: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
+    var onFloatingLyricsStyleChanged: (() -> Void)?
     var onToggleFloating: (() -> Void)?
     var onToggleFloatingLock: (() -> Void)?
     var onToggleFloatingClickThrough: (() -> Void)?
@@ -160,6 +174,7 @@ final class MenuBarController: NSObject {
         menu.addItem(floatingItem)
         menu.addItem(lockFloatingItem)
         menu.addItem(clickThroughItem)
+        menu.addItem(makeFloatingStyleItem())
 
         let refresh = NSMenuItem(
             title: "刷新歌词",
@@ -173,16 +188,8 @@ final class MenuBarController: NSObject {
         menu.addItem(exportItem)
 
         menu.addItem(.separator())
-        for preference in MenuBarLyricsColorPreference.allCases {
-            let item = NSMenuItem(
-                title: preference.title,
-                action: #selector(showLyricsColorPanel(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.tag = preference.rawValue
-            menu.addItem(item)
-        }
+        menu.addItem(makeColorItem(.active))
+        menu.addItem(makeColorItem(.inactive))
         let resetColors = NSMenuItem(
             title: "恢复默认歌词颜色",
             action: #selector(resetLyricsColors),
@@ -370,6 +377,70 @@ final class MenuBarController: NSObject {
         return String(trimmed[..<end]) + "…"
     }
 
+    private func makeColorItem(_ preference: LyricsColorPreference) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: preference.title,
+            action: #selector(showLyricsColorPanel(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.tag = preference.rawValue
+        return item
+    }
+
+    private func makeFloatingStyleItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "浮动歌词样式", action: nil, keyEquivalent: "")
+        let styleMenu = NSMenu(title: item.title)
+        let sizeItem = NSMenuItem(title: "字号", action: nil, keyEquivalent: "")
+        floatingFontSizeMenu.removeAllItems()
+        for percentage in AppPreferences.floatingLyricsFontPercentages {
+            let option = NSMenuItem(
+                title: "\(percentage)%",
+                action: #selector(selectFloatingFontSize(_:)),
+                keyEquivalent: ""
+            )
+            option.target = self
+            option.tag = percentage
+            floatingFontSizeMenu.addItem(option)
+        }
+        updateFloatingFontSizeSelection()
+        sizeItem.submenu = floatingFontSizeMenu
+        styleMenu.addItem(sizeItem)
+        styleMenu.addItem(makeColorItem(.floatingInactive))
+        styleMenu.addItem(makeColorItem(.floatingActive))
+        styleMenu.addItem(.separator())
+
+        let reset = NSMenuItem(
+            title: "恢复默认样式",
+            action: #selector(resetFloatingLyricsStyle),
+            keyEquivalent: ""
+        )
+        reset.target = self
+        styleMenu.addItem(reset)
+        item.submenu = styleMenu
+        return item
+    }
+
+    private func updateFloatingFontSizeSelection() {
+        let selectedPercentage = AppPreferences.floatingLyricsFontPercentage
+        for item in floatingFontSizeMenu.items {
+            item.state = item.tag == selectedPercentage ? .on : .off
+        }
+    }
+
+    @objc private func selectFloatingFontSize(_ sender: NSMenuItem) {
+        AppPreferences.floatingLyricsFontPercentage = sender.tag
+        updateFloatingFontSizeSelection()
+        onFloatingLyricsStyleChanged?()
+    }
+
+    @objc private func resetFloatingLyricsStyle() {
+        AppPreferences.resetFloatingLyricsStyle()
+        updateFloatingFontSizeSelection()
+        updateColorPanel(isFloating: true)
+        onFloatingLyricsStyleChanged?()
+    }
+
     // MARK: - Actions
 
     @objc private func refreshLyrics() {
@@ -377,14 +448,12 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func showLyricsColorPanel(_ sender: NSMenuItem) {
-        guard let preference = MenuBarLyricsColorPreference(rawValue: sender.tag) else { return }
+        guard let preference = LyricsColorPreference(rawValue: sender.tag) else { return }
         selectedColorPreference = preference
         let colorPanel = NSColorPanel.shared
         colorPanel.showsAlpha = true
         colorPanel.isContinuous = true
-        colorPanel.color = preference.color
-        colorPanel.setTarget(self)
-        colorPanel.setAction(#selector(changeLyricsColor(_:)))
+        updateColorPanel(isFloating: preference.isFloating)
         NSApp.activate(ignoringOtherApps: true)
         colorPanel.makeKeyAndOrderFront(nil)
     }
@@ -392,15 +461,26 @@ final class MenuBarController: NSObject {
     @objc private func changeLyricsColor(_ sender: NSColorPanel) {
         guard let selectedColorPreference else { return }
         selectedColorPreference.save(sender.color)
-        karaokeTitleView.reloadColors()
+        if selectedColorPreference.isFloating {
+            onFloatingLyricsStyleChanged?()
+        } else {
+            karaokeTitleView.reloadColors()
+        }
     }
 
     @objc private func resetLyricsColors() {
         AppPreferences.resetMenuBarLyricsColors()
         karaokeTitleView.reloadColors()
-        if let selectedColorPreference {
-            NSColorPanel.shared.color = selectedColorPreference.color
-        }
+        updateColorPanel(isFloating: false)
+    }
+
+    private func updateColorPanel(isFloating: Bool) {
+        guard let selectedColorPreference, selectedColorPreference.isFloating == isFloating else { return }
+        let panel = NSColorPanel.shared
+        panel.setAction(nil)
+        panel.color = selectedColorPreference.color
+        panel.setTarget(self)
+        panel.setAction(#selector(changeLyricsColor(_:)))
     }
 
     @objc private func checkForUpdates() {
