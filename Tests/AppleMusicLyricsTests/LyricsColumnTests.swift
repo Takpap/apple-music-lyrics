@@ -25,7 +25,7 @@ final class LyricsColumnTests: XCTestCase {
 
     /// Advancing a line moves rows up, and each row's spring starts from
     /// where it was, so it visibly travels upward rather than jumping.
-    func testAdvancingLineSpringsRowsUpFromTheirOldPlace() {
+    func testAdvancingLineSpringsRowsUpFromTheirOldPlace() async {
         let column = LyricsColumnView(model: ImmersiveLyricsModel())
         let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 700, height: 800),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -34,7 +34,12 @@ final class LyricsColumnTests: XCTestCase {
         let items = items()
         column.update(state(items, active: 2), animated: false)
         column.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // Let the main queue run the column's deferred layout callback.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                continuation.resume()
+            }
+        }
 
         let row = column.rows[4]
         let before = row.frame.minY
