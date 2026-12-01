@@ -5,6 +5,7 @@ final class LRCLibLyricsProvider: @unchecked Sendable {
     /// Performs a request and returns the body with the HTTP status code.
     typealias Fetch = @Sendable (URLRequest) async throws -> (Data, Int)
 
+    static let source = "LRCLIB"
     static let userAgent = "AppleMusicLyrics (https://github.com/Takpap/apple-music-lyrics)"
     static let maximumDurationDifference: TimeInterval = 4
     static let negativeCacheLifetime: TimeInterval = 10 * 60
@@ -145,7 +146,7 @@ final class LRCLibLyricsProvider: @unchecked Sendable {
             ? record.plainLyrics
             : record.syncedLyrics.map { LRCParser.parse($0).map(\.text).joined(separator: "\n") }
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return LyricsDocument(lines: [], plainText: text, source: "LRCLIB", isSynced: false, wordTiming: .none)
+        return LyricsDocument(lines: [], plainText: text, source: Self.source, isSynced: false, wordTiming: .none)
     }
 
     private func closest(_ candidates: [Record], to track: TrackInfo) -> Record? {
@@ -216,7 +217,7 @@ final class LRCLibLyricsProvider: @unchecked Sendable {
                 return LyricsDocument(
                     lines: lines,
                     plainText: plain,
-                    source: "LRCLIB",
+                    source: Self.source,
                     isSynced: true,
                     wordTiming: hasWords ? .exact : .none
                 )
@@ -226,7 +227,7 @@ final class LRCLibLyricsProvider: @unchecked Sendable {
             return LyricsDocument(
                 lines: [],
                 plainText: plain,
-                source: "LRCLIB",
+                source: Self.source,
                 isSynced: false,
                 wordTiming: .none
             )

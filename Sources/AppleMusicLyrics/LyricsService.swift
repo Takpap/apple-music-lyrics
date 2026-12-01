@@ -22,7 +22,11 @@ final class LyricsService: @unchecked Sendable {
         self.userStore = userStore
     }
 
-    func lyrics(for track: TrackInfo) async -> LyricsDocument {
+    func lyrics(
+        for track: TrackInfo,
+        allowLRCLIB: Bool = false,
+        retainingFallback: LyricsDocument? = nil
+    ) async -> LyricsDocument {
         var document = LyricsDocument.empty
 
         if let userDocument = userStore.userLyrics(for: track) {
@@ -33,7 +37,9 @@ final class LyricsService: @unchecked Sendable {
             if !appleDocument.lines.isEmpty || !(appleDocument.plainText ?? "").isEmpty {
                 logger.info("Lyrics source: \(appleDocument.source); track=\(track.displayName)")
                 document = appleDocument
-            } else if let remote = await lrclib.lyrics(for: track) {
+            } else if allowLRCLIB, let retainingFallback {
+                return retainingFallback
+            } else if allowLRCLIB, let remote = await lrclib.lyrics(for: track) {
                 logger.info("Lyrics source: LRCLIB; synced=\(remote.isSynced); track=\(track.displayName)")
                 document = remote
             } else {

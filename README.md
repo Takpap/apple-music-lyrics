@@ -273,6 +273,14 @@ scripts/create-release-artifacts.sh      Universal ZIP and DMG creation
 - Status bar items cannot use the application-menu area to the left of a MacBook notch.
 - The app bundle is ad-hoc signed for local use, not notarized for distribution.
 
+## Optional LRCLIB fallback
+
+Enable **Search LRCLIB for Missing Lyrics** from the menu bar icon to look up
+lyrics when a user LRC file and Apple Music’s local cache have no match. The
+setting is off by default. Requests send the track title and artist to
+`lrclib.net`; exact lookups also send the album and duration. When Apple
+Music’s lyrics become available, the app switches to them automatically.
+
 ## English translations
 
 When Apple Music's cached lyrics do not include an English translation, the

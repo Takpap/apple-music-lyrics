@@ -340,6 +340,14 @@ final class MenuBarController: NSObject {
         )
         refresh.target = self
         menu.addItem(refresh)
+        let remoteLyrics = NSMenuItem(
+            title: "Search LRCLIB for Missing Lyrics",
+            action: #selector(toggleLRCLIB(_:)),
+            keyEquivalent: ""
+        )
+        remoteLyrics.target = self
+        remoteLyrics.state = AppPreferences.lrclibEnabled ? .on : .off
+        menu.addItem(remoteLyrics)
 
         exportItem.submenu = makeExportMenu()
         menu.addItem(exportItem)
@@ -538,6 +546,12 @@ final class MenuBarController: NSObject {
     }
 
     // MARK: - Actions
+
+    @objc private func toggleLRCLIB(_ sender: NSMenuItem) {
+        AppPreferences.lrclibEnabled.toggle()
+        sender.state = AppPreferences.lrclibEnabled ? .on : .off
+        onRefreshLyrics?()
+    }
 
     @objc private func refreshLyrics() {
         onRefreshLyrics?()

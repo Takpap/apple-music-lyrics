@@ -120,11 +120,17 @@ enum AppPreferences {
         static let immersiveOpensFullScreen = "immersiveLyrics.opensFullScreen"
         static let immersiveOnBuiltInDisplay = "immersiveLyrics.onBuiltInDisplay"
         static let backgroundBrightness = "immersiveLyrics.backgroundBrightness"
+        static let lrclibEnabled = "lyrics.lrclibEnabled"
         static let translationDownloadsOffered = "translation.downloadsOffered"
     }
 
     static let defaultMenuBarLyricsActiveColor = NSColor.labelColor.withAlphaComponent(0.96)
     static let defaultMenuBarLyricsInactiveColor = NSColor.labelColor.withAlphaComponent(0.42)
+
+    static var lrclibEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Key.lrclibEnabled) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.lrclibEnabled) }
+    }
 
     /// Whether the Apple-style lyrics player takes its own full-screen Space.
     static var immersiveOpensFullScreen: Bool {

@@ -48,7 +48,7 @@ final class LyricsServicePriorityTests: XCTestCase {
             encoding: .utf8
         )
 
-        let document = await makeService(responder: lrclibResponder).lyrics(for: track)
+        let document = await makeService(responder: lrclibResponder).lyrics(for: track, allowLRCLIB: true)
         XCTAssertEqual(document.source, "LRCLIB")
         XCTAssertEqual(document.lines.map(\.text), ["Remote line", "Second"])
         XCTAssertEqual(document.lines[0].translation, "Mine")
@@ -67,14 +67,61 @@ final class LyricsServicePriorityTests: XCTestCase {
             recorder.increment()
             return self.lrclibResponder(request)
         }
-        let document = await service.lyrics(for: track)
+        let document = await service.lyrics(for: track, allowLRCLIB: true)
         XCTAssertEqual(document.source, "User file")
         XCTAssertEqual(document.lines.map(\.text), ["Mine"])
         XCTAssertEqual(recorder.count, 0)
     }
 
+    func testRemoteLookupRequiresOptIn() async {
+        let recorder = CallCounter()
+        let service = makeService { request in
+            recorder.increment()
+            return self.lrclibResponder(request)
+        }
+        let document = await service.lyrics(for: track)
+        XCTAssertTrue(document.lines.isEmpty)
+        XCTAssertEqual(recorder.count, 0)
+    }
+
+    func testRetainsRemoteLyricsUntilAppleCacheAppears() async throws {
+        let recorder = CallCounter()
+        let service = makeService { request in
+            recorder.increment()
+            return self.lrclibResponder(request)
+        }
+        let fallback = await service.lyrics(for: track, allowLRCLIB: true)
+        XCTAssertEqual(fallback.source, LRCLibLyricsProvider.source)
+        let retained = await service.lyrics(for: track, allowLRCLIB: true, retainingFallback: fallback)
+        XCTAssertEqual(retained, fallback)
+
+        let cache = root.appendingPathComponent("no-cache/fsCachedData", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let ttml = """
+        <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+          <p begin="1.0" end="2.0"><span begin="1.0" end="2.0">Local lyric</span></p>
+        </div></body></tt>
+        """
+        let data = try JSONSerialization.data(withJSONObject: [
+            "data": [[
+                "attributes": [
+                    "name": "Song", "artistName": "Artist", "albumName": "Album", "durationInMillis": 100_000
+                ],
+                "relationships": [
+                    "syllable-lyrics": ["data": [["attributes": ["ttmlLocalizations": ttml]]]]
+                ]
+            ]]
+        ])
+        try data.write(to: cache.appendingPathComponent(UUID().uuidString))
+
+        let promoted = await service.lyrics(for: track, allowLRCLIB: true, retainingFallback: fallback)
+        XCTAssertEqual(promoted.source, "Apple Music")
+        XCTAssertEqual(promoted.lines.map(\.text), ["Local lyric"])
+        XCTAssertEqual(recorder.count, 1)
+    }
+
     func testNothingFoundReturnsEmptyDocument() async {
-        let document = await makeService(responder: { _ in (Data(), 404) }).lyrics(for: track)
+        let document = await makeService(responder: { _ in (Data(), 404) }).lyrics(for: track, allowLRCLIB: true)
         XCTAssertTrue(document.lines.isEmpty)
         XCTAssertNil(document.plainText)
     }

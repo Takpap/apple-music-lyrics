@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var latestTrack: TrackInfo?
     private var currentLyrics: LyricsDocument = .empty
     private var isLoadingLyrics = false
+    private var lyricsRequestID = UUID()
     private var showsLoadingState = false
     private var lastLyricsAttempt = Date.distantPast
     private var forceRefresh = false
@@ -317,6 +318,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // Keep the fallback visible while Music finishes writing its local cache.
+        if !isLoadingLyrics, currentLyrics.source == LRCLibLyricsProvider.source,
+           Date().timeIntervalSince(lastLyricsAttempt) >= 2 {
+            loadLyrics(for: track, showLoading: false, retainingFallback: currentLyrics)
+        }
+
         if currentLyrics.isSynced, let line = currentLyrics.line(at: track.position) {
             let text = line.text.isEmpty ? track.displayName : line.text
             apply(.showing(track: track, lyrics: currentLyrics, currentLine: text))
@@ -334,16 +341,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func loadLyrics(for track: TrackInfo, showLoading: Bool) {
+    private func loadLyrics(
+        for track: TrackInfo,
+        showLoading: Bool,
+        retainingFallback: LyricsDocument? = nil
+    ) {
         isLoadingLyrics = true
         showsLoadingState = showLoading
         lastLyricsAttempt = Date()
         let key = track.identityKey
+        let requestID = UUID()
+        lyricsRequestID = requestID
+        let allowLRCLIB = AppPreferences.lrclibEnabled
 
         Task { [lyricsService] in
-            let document = await lyricsService.lyrics(for: track)
+            let document = await lyricsService.lyrics(
+                for: track, allowLRCLIB: allowLRCLIB, retainingFallback: retainingFallback
+            )
             await MainActor.run {
-                guard self.currentTrackKey == key else { return }
+                guard self.currentTrackKey == key, self.lyricsRequestID == requestID else { return }
                 self.currentLyrics = document
                 self.isLoadingLyrics = false
                 self.showsLoadingState = false
