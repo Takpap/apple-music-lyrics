@@ -27,7 +27,13 @@ final class MenuBarController: NSObject {
         updatePlaybackProgress(track: track)
         guard let index = lyrics.lineIndex(at: track.position),
               index < lyrics.lines.count else { return }
-        setKaraokeTitle(line: lyrics.lines[index], track: track, hasWordTiming: lyrics.hasKaraoke)
+        let nextLine = lyrics.lines.indices.contains(index + 1) ? lyrics.lines[index + 1] : nil
+        setKaraokeTitle(
+            line: lyrics.lines[index],
+            nextLine: nextLine,
+            track: track,
+            hasWordTiming: lyrics.hasKaraoke
+        )
     }
 
     func reloadColors() {
@@ -116,11 +122,12 @@ final class MenuBarController: NSObject {
         statusItem.button?.title = title
     }
 
-    private func setKaraokeTitle(line: LyricLine, track: TrackInfo, hasWordTiming: Bool) {
+    private func setKaraokeTitle(line: LyricLine, nextLine: LyricLine?, track: TrackInfo, hasWordTiming: Bool) {
         guard let button = statusItem.button else { return }
 
         let displayText = karaokeTitleView.update(
             line: line,
+            nextLine: nextLine,
             track: track,
             limit: 120,
             hasWordTiming: hasWordTiming
