@@ -179,6 +179,7 @@ final class FloatingLyricsController: NSObject, NSWindowDelegate {
 
     func show() {
         panel.orderFrontRegardless()
+        applyTemporaryOptionInteraction(NSEvent.modifierFlags.contains(.option))
         canvas.setWindowVisible(true)
         onVisibilityChanged?(true)
         saveFrame()
@@ -187,6 +188,7 @@ final class FloatingLyricsController: NSObject, NSWindowDelegate {
     func hide() {
         canvas.setWindowVisible(false)
         panel.orderOut(nil)
+        setHovering(false)
         onVisibilityChanged?(false)
         saveFrame()
     }
@@ -345,15 +347,11 @@ final class FloatingLyricsController: NSObject, NSWindowDelegate {
     }
 
     private func applyTemporaryOptionInteraction(_ optionHeld: Bool) {
-        guard AppPreferences.floatingLyricsLocked
+        guard isVisible,
+              AppPreferences.floatingLyricsLocked
                 || AppPreferences.floatingLyricsClickThrough else { return }
         applyInteractionPreferences(optionHeld: optionHeld)
-        if optionHeld {
-            panel.orderFrontRegardless()
-            setHovering(true)
-        } else {
-            setHovering(false)
-        }
+        setHovering(optionHeld)
     }
 
     private func toggleMode() {
