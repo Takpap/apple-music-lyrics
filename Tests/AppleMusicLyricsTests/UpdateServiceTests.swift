@@ -41,6 +41,18 @@ final class UpdateServiceTests: XCTestCase {
         }
     }
 
+    func testRejectsDownloadFromAnotherGitHubRepository() throws {
+        let service = UpdateService(currentVersion: "1.5.1")
+        let data = releaseJSON(
+            tag: "v1.6.0",
+            downloadBaseURL: "https://github.com/other/apple-music-lyrics/releases/download/v1.6.0"
+        )
+
+        XCTAssertThrowsError(try service.availableUpdate(from: data)) { error in
+            XCTAssertEqual(error as? UpdateServiceError, .downloadUnavailable)
+        }
+    }
+
     func testParsesChecksumForExactAssetName() {
         let expected = String(repeating: "a", count: 64)
         let contents = """

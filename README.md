@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/0540ded7-f40e-46ad-a44f-2382c24b169a
 - Global shortcuts: `Control-Option-L` to show/hide and `Control-Option-K` to lock/unlock
 - Nearby-line preview in the status item menu
 - Export the current lyrics as LRC (line- or word-timed), SRT, or plain text, optionally with translations and transliterations
-- Automatic daily update checks through GitHub Releases, plus a manual check
+- Automatic daily and manual update checks through GitHub Releases, with an Install and Relaunch option
 - Automatic cache rescanning after track changes
 - No third-party packages, analytics, account-token extraction, or lyrics requests
 

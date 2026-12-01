@@ -30,7 +30,6 @@ struct SemanticVersion: Comparable, Equatable, CustomStringConvertible {
 
 struct AppUpdate: Equatable {
     let version: SemanticVersion
-    let releasePageURL: URL
     let downloadURL: URL
     let assetName: String
     let checksumURL: URL
@@ -53,32 +52,28 @@ enum UpdateServiceError: LocalizedError, Equatable {
         case .downloadUnavailable: return "最新版本没有可用的 macOS 安装镜像。"
         case .checksumUnavailable: return "无法验证更新文件的完整性。"
         case .checksumMismatch: return "更新文件校验失败，下载内容可能不完整。"
-        case .unableToSaveDownload: return "无法将更新文件保存到“下载”文件夹。"
+        case .unableToSaveDownload: return L("无法保存更新文件。", "Could not save the update file.")
         }
     }
 }
 
 final class UpdateService: @unchecked Sendable {
+    private static let repositoryPath = "/Takpap/apple-music-lyrics"
     static let latestReleaseURL = URL(
         string: "https://api.github.com/repos/Takpap/apple-music-lyrics/releases/latest"
     )!
 
     private let session: URLSession
     private let currentVersion: SemanticVersion?
-    private let downloadsDirectory: URL
 
     init(
         session: URLSession = .shared,
         currentVersion: String? = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String,
-        downloadsDirectory: URL? = nil
+        ) as? String
     ) {
         self.session = session
         self.currentVersion = currentVersion.flatMap(SemanticVersion.init)
-        self.downloadsDirectory = downloadsDirectory
-            ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
     }
 
     func checkForUpdate() async throws -> AppUpdate? {
@@ -103,29 +98,27 @@ final class UpdateService: @unchecked Sendable {
               let version = SemanticVersion(release.tagName),
               version > currentVersion else { return nil }
 
+        let assetName = "Apple-Music-Lyrics-\(version)-macos-universal.dmg"
         let dmg = release.assets.first {
-            $0.name.hasSuffix("-macos-universal.dmg") && Self.isTrustedReleaseURL($0.downloadURL)
+            $0.name == assetName && Self.isTrustedAssetURL($0.downloadURL, version: version, name: $0.name)
         }
         let checksum = release.assets.first {
-            $0.name == "SHA256SUMS.txt" && Self.isTrustedReleaseURL($0.downloadURL)
+            $0.name == "SHA256SUMS.txt" && Self.isTrustedAssetURL($0.downloadURL, version: version, name: $0.name)
         }
         guard let dmg else { throw UpdateServiceError.downloadUnavailable }
         guard let checksum else { throw UpdateServiceError.checksumUnavailable }
-        guard Self.isTrustedReleaseURL(release.htmlURL) else {
-            throw UpdateServiceError.releaseDataInvalid
-        }
         return AppUpdate(
             version: version,
-            releasePageURL: release.htmlURL,
             downloadURL: dmg.downloadURL,
             assetName: dmg.name,
             checksumURL: checksum.downloadURL
         )
     }
 
-    func download(_ update: AppUpdate) async throws -> URL {
-        guard Self.isTrustedReleaseURL(update.downloadURL),
-              Self.isTrustedReleaseURL(update.checksumURL) else {
+    func download(_ update: AppUpdate, to directory: URL) async throws -> URL {
+        guard update.assetName == "Apple-Music-Lyrics-\(update.version)-macos-universal.dmg",
+              Self.isTrustedAssetURL(update.downloadURL, version: update.version, name: update.assetName),
+              Self.isTrustedAssetURL(update.checksumURL, version: update.version, name: "SHA256SUMS.txt") else {
             throw UpdateServiceError.releaseDataInvalid
         }
         let (checksumData, checksumResponse) = try await session.data(
@@ -148,12 +141,8 @@ final class UpdateService: @unchecked Sendable {
             throw UpdateServiceError.checksumMismatch
         }
 
-        let destination = uniqueDestination(for: update.assetName)
+        let destination = directory.appendingPathComponent(update.assetName)
         do {
-            try FileManager.default.createDirectory(
-                at: downloadsDirectory,
-                withIntermediateDirectories: true
-            )
             try FileManager.default.moveItem(at: temporaryURL, to: destination)
             return destination
         } catch {
@@ -174,21 +163,6 @@ final class UpdateService: @unchecked Sendable {
             }
         }
         return nil
-    }
-
-    private func uniqueDestination(for assetName: String) -> URL {
-        let original = downloadsDirectory.appendingPathComponent(assetName)
-        guard FileManager.default.fileExists(atPath: original.path) else { return original }
-        let base = original.deletingPathExtension().lastPathComponent
-        let pathExtension = original.pathExtension
-        for number in 2...999 {
-            let name = pathExtension.isEmpty
-                ? "\(base) \(number)"
-                : "\(base) \(number).\(pathExtension)"
-            let candidate = downloadsDirectory.appendingPathComponent(name)
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-        }
-        return downloadsDirectory.appendingPathComponent(UUID().uuidString + ".dmg")
     }
 
     private func request(for url: URL) -> URLRequest {
@@ -212,18 +186,21 @@ final class UpdateService: @unchecked Sendable {
         guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
         return host == "github.com"
     }
+
+    private static func isTrustedAssetURL(_ url: URL, version: SemanticVersion, name: String) -> Bool {
+        isTrustedReleaseURL(url)
+            && url.path == "\(repositoryPath)/releases/download/v\(version)/\(name)"
+    }
 }
 
 private struct GitHubRelease: Decodable {
     let tagName: String
-    let htmlURL: URL
     let draft: Bool
     let prerelease: Bool
     let assets: [GitHubReleaseAsset]
 
     enum CodingKeys: String, CodingKey {
         case tagName = "tag_name"
-        case htmlURL = "html_url"
         case draft
         case prerelease
         case assets
