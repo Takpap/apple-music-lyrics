@@ -275,10 +275,10 @@ scripts/create-release-artifacts.sh      Universal ZIP and DMG creation
 
 ## Optional LRCLIB fallback
 
-Enable **Search LRCLIB for Missing Lyrics** from the menu bar icon to look up
+Enable **Search LRCLIB for Missing Lyrics** under Settings → Menu Bar to look up
 lyrics when a user LRC file and Apple Music’s local cache have no match. The
 setting is off by default. Requests send the track title and artist to
-`lrclib.net`; exact lookups also send the album and duration. When Apple
+`lrclib.net`. Exact lookups also send the album and duration. When Apple
 Music’s lyrics become available, the app switches to them automatically.
 
 ## English translations
