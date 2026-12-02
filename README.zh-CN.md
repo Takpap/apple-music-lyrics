@@ -60,7 +60,7 @@ Music.app --AppleScript--> 歌曲信息和播放位置
 
 ## 兼容性
 
-- macOS 13 或更高版本
+- macOS 12 或更高版本
 - Music.app
 - Music.app 已缓存歌词响应的 Apple Music Catalog 歌曲
 

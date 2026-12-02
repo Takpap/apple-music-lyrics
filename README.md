@@ -63,7 +63,7 @@ back to scanning recent cache files.
 
 ## Compatibility
 
-- macOS 13 or later
+- macOS 12 or later
 - Music.app
 - Apple Music catalog tracks whose lyrics response has been cached by Music.app
 

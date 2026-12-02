@@ -97,7 +97,6 @@ final class FloatingLyricsController: NSObject, NSWindowDelegate {
 #endif
 
         ambientBackdropHost = NSHostingView(rootView: FloatingAmbientBackdropView(state: state))
-        ambientBackdropHost.sizingOptions = []
         ambientBackdropHost.frame = effect.bounds
         ambientBackdropHost.autoresizingMask = [.width, .height]
         effect.addSubview(ambientBackdropHost)
@@ -111,16 +110,20 @@ final class FloatingLyricsController: NSObject, NSWindowDelegate {
         canvas.onSeek = { [weak self] position in self?.onSeek?(position) }
 
         headerHost = NSHostingView(rootView: makeHeaderView(hovering: false))
-        headerHost.sizingOptions = []
         headerHost.translatesAutoresizingMaskIntoConstraints = false
 
         statusOverlayHost = NSHostingView(rootView: FloatingStatusOverlayView(state: state))
-        statusOverlayHost.sizingOptions = []
         statusOverlayHost.translatesAutoresizingMaskIntoConstraints = false
 
         progressBarHost = NSHostingView(rootView: FloatingProgressBarView(state: state, isHovering: false))
-        progressBarHost.sizingOptions = []
         progressBarHost.translatesAutoresizingMaskIntoConstraints = false
+
+        if #available(macOS 13.0, *) {
+            ambientBackdropHost.sizingOptions = []
+            headerHost.sizingOptions = []
+            statusOverlayHost.sizingOptions = []
+            progressBarHost.sizingOptions = []
+        }
 
         effect.addSubview(canvas)
         effect.addSubview(statusOverlayHost)
