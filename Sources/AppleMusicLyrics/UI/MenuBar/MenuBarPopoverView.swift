@@ -297,6 +297,10 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
+            FooterIconButton(symbol: "arrow.up.left.and.arrow.down.right", label: L("全屏歌词", "Full-Screen Lyrics")) {
+                onDismiss()
+                state.onToggleImmersive?()
+            }
             FooterIconButton(symbol: "gearshape", label: L("设置", "Settings")) {
                 onDismiss()
                 state.onOpenSettings?()

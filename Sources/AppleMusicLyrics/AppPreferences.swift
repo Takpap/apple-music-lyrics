@@ -1,6 +1,42 @@
 import AppKit
 import Foundation
 
+/// How much the full-screen player darkens its artwork background.
+enum BackgroundBrightness: String, CaseIterable {
+    case darker
+    case balanced
+    case brighter
+
+    var title: String {
+        switch self {
+        case .darker: return "Darker"
+        case .balanced: return "Balanced"
+        case .brighter: return "Brighter"
+        }
+    }
+
+    /// Opacity of the black layer over the whole background.
+    var shade: CGFloat {
+        switch self {
+        case .darker: return 0.36
+        case .balanced: return 0.2
+        case .brighter: return 0.06
+        }
+    }
+
+    /// Extra darkening at the window's edges.
+    var vignette: CGFloat {
+        switch self {
+        case .darker: return 0.32
+        case .balanced: return 0.24
+        case .brighter: return 0.16
+        }
+    }
+
+    static let didChange = Notification.Name("local.applemusiclyrics.backgroundBrightnessChanged")
+}
+
+
 enum FloatingLyricsMode: String, CaseIterable {
     case immersive
     case desktop
@@ -49,6 +85,11 @@ enum FloatingLyricsBlurStrength: String, CaseIterable {
 
 enum AppPreferences {
     private enum Key {
+        static let immersiveOpensFullScreen = "immersiveLyrics.opensFullScreen"
+        static let immersiveOnBuiltInDisplay = "immersiveLyrics.onBuiltInDisplay"
+        static let backgroundBrightness = "immersiveLyrics.backgroundBrightness"
+        static let lrclibEnabled = "lyrics.lrclibEnabled"
+        static let translationDownloadsOffered = "translation.downloadsOffered"
         static let floatingVisible = "floatingLyrics.visible"
         static let locked = "floatingLyrics.locked"
         static let clickThrough = "floatingLyrics.clickThrough"
@@ -83,6 +124,39 @@ enum AppPreferences {
 
     static let defaultMenuBarLyricsActiveColor = NSColor.labelColor.withAlphaComponent(0.96)
     static let defaultMenuBarLyricsInactiveColor = NSColor.labelColor.withAlphaComponent(0.42)
+
+    static var lrclibEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Key.lrclibEnabled) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.lrclibEnabled) }
+    }
+
+    /// Whether the Apple-style lyrics player takes its own full-screen Space.
+    static var immersiveOpensFullScreen: Bool {
+        get { defaultedBool(Key.immersiveOpensFullScreen, default: true) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.immersiveOpensFullScreen) }
+    }
+
+    /// Open the full-screen player on the Mac's own display (when it has
+    /// one) rather than the display with the active window.
+    static var immersiveOnBuiltInDisplay: Bool {
+        get { defaultedBool(Key.immersiveOnBuiltInDisplay, default: true) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.immersiveOnBuiltInDisplay) }
+    }
+
+    /// Languages whose on-device translation download was already offered
+    /// automatically, so the prompt appears once per language.
+    static var translationDownloadsOffered: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: Key.translationDownloadsOffered) ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: Key.translationDownloadsOffered) }
+    }
+
+    static var backgroundBrightness: BackgroundBrightness {
+        get { enumValue(Key.backgroundBrightness, default: .balanced) }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: Key.backgroundBrightness)
+            NotificationCenter.default.post(name: BackgroundBrightness.didChange, object: nil)
+        }
+    }
 
     static var floatingLyricsVisible: Bool {
         get { defaultedBool(Key.floatingVisible, default: true) }

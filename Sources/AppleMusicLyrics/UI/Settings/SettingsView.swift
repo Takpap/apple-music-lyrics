@@ -264,6 +264,9 @@ private struct AppearanceSettingsPane: View {
 
 private struct FloatingSettingsPane: View {
     @ObservedObject var state: AppUIState
+    @State private var opensFullScreen = AppPreferences.immersiveOpensFullScreen
+    @State private var onBuiltInDisplay = AppPreferences.immersiveOnBuiltInDisplay
+    @State private var brightness = AppPreferences.backgroundBrightness
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -351,6 +354,29 @@ private struct FloatingSettingsPane: View {
                 }
             }
 
+            SettingsCard(title: L("全屏歌词播放器", "Full-Screen Lyrics Player")) {
+                VStack(spacing: 12) {
+                    SettingsToggleRow(
+                        title: L("打开时进入全屏", "Open in Full Screen"),
+                        isOn: $opensFullScreen
+                    )
+                    .onChange(of: opensFullScreen) { AppPreferences.immersiveOpensFullScreen = $0 }
+
+                    SettingsToggleRow(
+                        title: L("优先在内建显示器打开", "Prefer Built-In Display"),
+                        isOn: $onBuiltInDisplay
+                    )
+                    .onChange(of: onBuiltInDisplay) { AppPreferences.immersiveOnBuiltInDisplay = $0 }
+
+                    Picker(L("背景亮度", "Background Brightness"), selection: $brightness) {
+                        Text(L("较暗", "Darker")).tag(BackgroundBrightness.darker)
+                        Text(L("均衡", "Balanced")).tag(BackgroundBrightness.balanced)
+                        Text(L("较亮", "Brighter")).tag(BackgroundBrightness.brighter)
+                    }
+                    .onChange(of: brightness) { AppPreferences.backgroundBrightness = $0 }
+                }
+            }
+
             SettingsCard(title: L("全局快捷键与交互提示", "Shortcuts & Gestures")) {
                 VStack(spacing: 8) {
                     ShortcutRow(label: L("显示 / 隐藏浮动歌词", "Toggle Floating Lyrics"), shortcut: "⌃ ⌥ L")
@@ -367,6 +393,7 @@ private struct FloatingSettingsPane: View {
 
 private struct MenuBarExportSettingsPane: View {
     @ObservedObject var state: AppUIState
+    @State private var lrclibEnabled = AppPreferences.lrclibEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -400,6 +427,20 @@ private struct MenuBarExportSettingsPane: View {
                         .controlSize(.small)
                     }
                 }
+            }
+
+            SettingsCard(title: L("歌词来源", "Lyrics Sources")) {
+                SettingsToggleRow(
+                    title: L("使用 LRCLIB 查找缺失歌词", "Search LRCLIB for Missing Lyrics"),
+                    isOn: Binding(
+                        get: { lrclibEnabled },
+                        set: {
+                            lrclibEnabled = $0
+                            AppPreferences.lrclibEnabled = $0
+                            state.onRefreshLyrics?()
+                        }
+                    )
+                )
             }
 
             SettingsCard(title: L("导出歌词默认选项", "Lyrics Export Options")) {

@@ -2,6 +2,11 @@ import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let toggleImmersiveNotification = Notification.Name("local.applemusiclyrics.toggleFullScreenLyrics")
+
+    private let immersive = ImmersiveLyricsWindowController()
+    private let userStore = UserLyricsStore()
+    private var userFilesWatcher: DirectoryWatcher?
     private let uiState = AppUIState()
     private lazy var menuBar = MenuBarController(state: uiState)
     private lazy var floating = FloatingLyricsController(state: uiState)
@@ -17,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var latestTrack: TrackInfo?
     private var currentLyrics: LyricsDocument = .empty
     private var isLoadingLyrics = false
+    private var lyricsRequestID = UUID()
     private var showsLoadingState = false
     private var lastLyricsAttempt = Date.distantPast
     private var trackChangedAt = Date.distantPast
@@ -127,6 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.uiState.floatingClickThrough = clickThrough
         }
 
+        globalHotKeys.onToggleImmersive = { [weak self] in
+            self?.immersive.toggle()
+        }
+        uiState.onToggleImmersive = { [weak self] in
+            self?.immersive.toggle()
+        }
+        configureImmersive()
+
         let showFloating = AppPreferences.floatingLyricsVisible
         floating.setVisible(showFloating)
         uiState.floatingVisible = showFloating
@@ -135,6 +149,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         apply(.idle)
         playbackMonitor.start()
+        if CommandLine.arguments.contains("--full-screen-lyrics") {
+            DispatchQueue.main.async { self.immersive.show() }
+        }
+        // A second launch (e.g. `open -n … --args --full-screen-lyrics` from a
+        // Shortcut) asks the running copy to toggle the full-screen lyrics.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.toggleImmersiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.immersive.toggle() }
+        }
         checkForUpdates(manual: false)
     }
 
@@ -312,9 +338,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let inGracePeriod = Date().timeIntervalSince(trackChangedAt) < 3.5
 
-        if isLoadingLyrics {
+        if isLoadingLyrics, currentLyrics.lines.isEmpty, (currentLyrics.plainText ?? "").isEmpty {
             apply((showsLoadingState || inGracePeriod) ? .loadingLyrics(track) : .noLyrics(track))
             return
+        }
+
+        // Keep the fallback visible while Music finishes writing its local cache.
+        if !isLoadingLyrics, currentLyrics.source == LRCLibLyricsProvider.source,
+           Date().timeIntervalSince(lastLyricsAttempt) >= 2 {
+            loadLyrics(for: track, showLoading: false, retainingFallback: currentLyrics)
         }
 
         if currentLyrics.isSynced, let line = currentLyrics.line(at: track.position) {
@@ -335,16 +367,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func loadLyrics(for track: TrackInfo, showLoading: Bool) {
+    private func loadLyrics(
+        for track: TrackInfo,
+        showLoading: Bool,
+        retainingFallback: LyricsDocument? = nil
+    ) {
         isLoadingLyrics = true
         showsLoadingState = showLoading
         lastLyricsAttempt = Date()
         let key = track.identityKey
+        let requestID = UUID()
+        lyricsRequestID = requestID
+        let allowLRCLIB = AppPreferences.lrclibEnabled
 
         Task { [lyricsService] in
-            let document = await lyricsService.lyrics(for: track)
+            let document = await lyricsService.lyrics(
+                for: track, allowLRCLIB: allowLRCLIB, retainingFallback: retainingFallback
+            )
             await MainActor.run {
-                guard self.currentTrackKey == key else { return }
+                guard self.currentTrackKey == key, self.lyricsRequestID == requestID else { return }
+                if self.currentLyrics != document {
+                    self.lastDisplayedLine = nil
+                    self.lastTrackKeyForUI = nil
+                }
                 self.currentLyrics = document
                 self.isLoadingLyrics = false
                 self.showsLoadingState = false
@@ -365,6 +410,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         playbackMonitor.sampleNow()
     }
 
+    /// Reloads lyrics for the current track without clearing what is shown,
+    /// e.g. after the user saves a translation or lyrics file.
+    private func reloadLyricsQuietly() {
+        guard let track = latestTrack, !isLoadingLyrics else { return }
+        logger.info("User lyrics files changed; reloading quietly")
+        loadLyrics(for: track, showLoading: false)
+    }
+
+    // MARK: - Full-screen lyrics
+
+    private func configureImmersive() {
+        let model = immersive.model
+        model.onSeek = { [weak self] position in
+            self?.playbackController.seek(to: position) {
+                self?.playbackMonitor.sampleNow()
+            }
+        }
+        model.onPreviousTrack = { [weak self] in
+            self?.playbackController.previousTrack { self?.playbackMonitor.sampleNow() }
+        }
+        model.onTogglePlayPause = { [weak self] in
+            self?.playbackController.togglePlayPause { self?.playbackMonitor.sampleNow() }
+        }
+        model.onNextTrack = { [weak self] in
+            self?.playbackController.nextTrack { self?.playbackMonitor.sampleNow() }
+        }
+        model.onRefreshLyrics = { [weak self] in
+            self?.forceRefreshLyrics()
+        }
+        model.onShowCompactLyrics = { [weak self] in
+            self?.immersive.hide()
+            self?.floating.setVisible(true)
+        }
+        model.onRevealLyricsFolder = { [weak self] in
+            self?.revealUserLyricsFolder()
+        }
+        model.onEditTranslations = { [weak self] track, lyrics in
+            self?.editTranslations(for: track, lyrics: lyrics)
+        }
+        model.onSaveTranslations = { [weak self] track, changes in
+            guard let self else { return }
+            do {
+                try self.userStore.setTranslations(changes, for: track)
+                self.logger.info("Saved \(changes.count) translation correction(s) for \(track.displayName)")
+            } catch {
+                self.logger.error("Could not save translations: \(error.localizedDescription)")
+            }
+        }
+        model.onReloadLyrics = { [weak self] in
+            self?.reloadLyricsQuietly()
+        }
+
+        for directory in [userStore.lyricsDirectoryURL, userStore.translationsDirectoryURL] {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        userFilesWatcher = DirectoryWatcher(
+            urls: [userStore.lyricsDirectoryURL, userStore.translationsDirectoryURL]
+        ) { [weak self] in
+            self?.reloadLyricsQuietly()
+        }
+    }
+
+    private func editTranslations(for track: TrackInfo, lyrics: LyricsDocument) {
+        do {
+            let url = try userStore.ensureTranslationsFile(for: track, lyrics: lyrics)
+            let textEdit = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")
+            if let textEdit {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                NSWorkspace.shared.open([url], withApplicationAt: textEdit, configuration: configuration)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+            logger.info("Opened translations file for \(track.displayName)")
+        } catch {
+            logger.error("Could not create translations file: \(error.localizedDescription)")
+        }
+    }
+
+    private func revealUserLyricsFolder() {
+        let folders = [userStore.lyricsDirectoryURL, userStore.translationsDirectoryURL]
+        for folder in folders {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        NSWorkspace.shared.activateFileViewerSelecting(folders)
+    }
+
     private func logPlaybackState(_ state: String) {
         guard lastLoggedPlaybackState != state else { return }
         lastLoggedPlaybackState = state
@@ -372,6 +504,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func apply(_ status: AppStatus) {
+        immersive.model.apply(status: status)
         // Skip full menu rebuild when the visible lyric line is unchanged.
         if case .showing(let track, let lyrics, let currentLine) = status {
             if lastTrackKeyForUI == track.identityKey, lastDisplayedLine == currentLine {

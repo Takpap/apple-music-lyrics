@@ -6,12 +6,19 @@ struct ParsedAppleTTML: Equatable {
 }
 
 enum AppleTTMLParser {
-    static func parse(_ content: String) throws -> ParsedAppleTTML {
+    /// Parses Apple's lyric TTML. Translations and transliterations that
+    /// Apple embeds in `<head>` (keyed to lines by `itunes:key`) are attached
+    /// to the matching lines; a translation is used only when its language
+    /// matches one of `preferredLanguages`.
+    static func parse(
+        _ content: String,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) throws -> ParsedAppleTTML {
         guard let data = content.data(using: .utf8) else {
             throw ParseError.invalidEncoding
         }
 
-        let delegate = TTMLDelegate()
+        let delegate = TTMLDelegate(preferredLanguages: preferredLanguages)
         let parser = XMLParser(data: data)
         parser.delegate = delegate
         parser.shouldProcessNamespaces = true
@@ -33,15 +40,22 @@ enum AppleTTMLParser {
 
         private var depth = 0
         private var bodyDepth: Int?
-        private var translationsDepth: Int?
-        private var transliterationsDepth: Int?
-        private var metaTextDepth: Int?
-        private var metaTextKey: String?
-        private var metaTextBuffer = ""
-        private var headTranslations: [String: String] = [:]
-        private var headTransliterations: [String: String] = [:]
         private var line: LineBuilder?
         private var spans: [SpanBuilder] = []
+
+        // Embedded <translations> / <transliterations> from <head>.
+        private let preferredLanguages: [String]
+        private var translationSets: [(language: String, texts: [String: String])] = []
+        private var transliterationSets: [(language: String, texts: [String: String])] = []
+        private var currentSet: (isTransliteration: Bool, language: String, texts: [String: String])?
+        private var currentTextKey: String?
+        private var currentTextBuffer = ""
+        private var chosenTranslations: [String: String] = [:]
+        private var chosenTransliterations: [String: String] = [:]
+
+        init(preferredLanguages: [String]) {
+            self.preferredLanguages = preferredLanguages
+        }
 
         func parser(
             _ parser: XMLParser,
@@ -54,30 +68,19 @@ enum AppleTTMLParser {
             let name = localName(elementName, qualifiedName: qName)
             if name == "body" {
                 bodyDepth = depth
+                chooseEmbeddedSets()
                 return
             }
-
-            if bodyDepth == nil {
-                if name == "translations" || name == "translation" {
-                    if translationsDepth == nil { translationsDepth = depth }
-                } else if name == "transliterations" || name == "transliteration" {
-                    if transliterationsDepth == nil { transliterationsDepth = depth }
-                } else if name == "text",
-                          translationsDepth != nil || transliterationsDepth != nil,
-                          let key = attributeDict["for"], !key.isEmpty {
-                    metaTextDepth = depth
-                    metaTextKey = key
-                    metaTextBuffer = ""
-                }
+            guard bodyDepth != nil else {
+                startHeadElement(name, attributes: attributeDict)
                 return
             }
 
             if name == "p" {
-                let key = attributeDict["itunes:key"] ?? attributeDict["key"]
                 line = LineBuilder(
-                    key: key,
                     start: time(attributeDict["begin"]),
-                    end: time(attributeDict["end"])
+                    end: time(attributeDict["end"]),
+                    key: attribute("key", in: attributeDict)
                 )
                 spans.removeAll(keepingCapacity: true)
             } else if name == "span", line != nil, let start = time(attributeDict["begin"]) {
@@ -101,26 +104,8 @@ enum AppleTTMLParser {
             qualifiedName qName: String?
         ) {
             let name = localName(elementName, qualifiedName: qName)
-
             if bodyDepth == nil {
-                if name == "text", metaTextDepth == depth {
-                    let cleaned = normalizedWhitespace(metaTextBuffer)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let key = metaTextKey, !cleaned.isEmpty {
-                        if transliterationsDepth != nil, headTransliterations[key] == nil {
-                            headTransliterations[key] = cleaned
-                        } else if translationsDepth != nil, headTranslations[key] == nil {
-                            headTranslations[key] = cleaned
-                        }
-                    }
-                    metaTextDepth = nil
-                    metaTextKey = nil
-                    metaTextBuffer = ""
-                } else if translationsDepth == depth {
-                    translationsDepth = nil
-                } else if transliterationsDepth == depth {
-                    transliterationsDepth = nil
-                }
+                endHeadElement(name)
                 depth -= 1
                 return
             }
@@ -138,10 +123,8 @@ enum AppleTTMLParser {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if bodyDepth == nil {
-                if metaTextDepth != nil {
-                    metaTextBuffer += string
-                }
+            if currentTextKey != nil {
+                currentTextBuffer += string
                 return
             }
             guard line != nil else { return }
@@ -197,8 +180,8 @@ enum AppleTTMLParser {
             let text = line.words.map(\.text).joined()
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             let start = line.start ?? line.words[0].start
-            let translation = line.key.flatMap { headTranslations[$0] }
-            let transliteration = line.key.flatMap { headTransliterations[$0] }
+            let translation = line.key.flatMap { chosenTranslations[$0] }
+            let transliteration = line.key.flatMap { chosenTransliterations[$0] }
             lines.append(
                 LyricLine(
                     time: start,
@@ -210,6 +193,77 @@ enum AppleTTMLParser {
                     transliteration: transliteration
                 )
             )
+        }
+
+        // MARK: Embedded translations
+
+        private func startHeadElement(_ name: String, attributes: [String: String]) {
+            switch name {
+            case "translation", "transliteration":
+                currentSet = (
+                    isTransliteration: name == "transliteration",
+                    language: attribute("lang", in: attributes) ?? "",
+                    texts: [:]
+                )
+            case "text" where currentSet != nil:
+                currentTextKey = attribute("for", in: attributes)
+                currentTextBuffer = ""
+            default:
+                break
+            }
+        }
+
+        private func endHeadElement(_ name: String) {
+            switch name {
+            case "text":
+                if let key = currentTextKey, currentSet != nil {
+                    let text = AppleTTMLParser.normalizedWhitespace(currentTextBuffer)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty { currentSet?.texts[key] = text }
+                }
+                currentTextKey = nil
+                currentTextBuffer = ""
+            case "translation", "transliteration":
+                if let set = currentSet, !set.texts.isEmpty {
+                    if set.isTransliteration {
+                        transliterationSets.append((set.language, set.texts))
+                    } else {
+                        translationSets.append((set.language, set.texts))
+                    }
+                }
+                currentSet = nil
+            default:
+                break
+            }
+        }
+
+        private func chooseEmbeddedSets() {
+            let preferred = preferredLanguages.map(Self.languageCode)
+            for code in preferred {
+                if let match = translationSets.first(where: { Self.languageCode($0.language) == code }) {
+                    chosenTranslations = match.texts
+                    break
+                }
+            }
+            chosenTransliterations = (
+                transliterationSets.first { $0.language.lowercased().contains("latn") }
+                    ?? transliterationSets.first
+            )?.texts ?? [:]
+        }
+
+        private static func languageCode(_ identifier: String) -> String {
+            identifier
+                .split(whereSeparator: { $0 == "-" || $0 == "_" })
+                .first
+                .map { $0.lowercased() } ?? ""
+        }
+
+        /// Attribute lookup that ignores the namespace prefix ("itunes:key", "xml:lang").
+        private func attribute(_ name: String, in attributes: [String: String]) -> String? {
+            if let value = attributes[name] { return value }
+            return attributes.first { key, _ in
+                key.split(separator: ":").last.map(String.init) == name
+            }?.value
         }
 
         private func localName(_ elementName: String, qualifiedName: String?) -> String {
@@ -237,7 +291,7 @@ enum AppleTTMLParser {
         }
     }
 
-    private static func normalizedWhitespace(_ text: String) -> String {
+    fileprivate static func normalizedWhitespace(_ text: String) -> String {
         var result = ""
         var previousWasWhitespace = false
         for character in text {
@@ -268,9 +322,9 @@ enum AppleTTMLParser {
     }
 
     private struct LineBuilder {
-        let key: String?
         let start: TimeInterval?
         let end: TimeInterval?
+        var key: String?
         var pendingText = ""
         var words: [MutableWord] = []
     }

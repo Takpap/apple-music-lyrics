@@ -126,6 +126,7 @@ final class AppUIState: ObservableObject {
     var onExportLyrics: ((LyricsExportFormat) -> Void)?
     var onCopyLyrics: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
+    var onToggleImmersive: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onOpenAutomationSettings: (() -> Void)?
     var onQuit: (() -> Void)?
